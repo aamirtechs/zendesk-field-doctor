@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zendesk Field Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+textarea.small{min-height:110px}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Zendesk Field Doctor</h1><p>Audit a Zendesk ticket fields CSV export for dead, duplicate, misconfigured, and over-required fields.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste the Zendesk ticket fields export CSV</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a Zendesk ticket fields export CSV here, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-min-fill">Minimum fill percent <span class="hint">(--min-fill)</span></label><input type="number" id="opt-min-fill" step="any" value="5"></div>
+<div><label for="opt-max-required">Max required per form <span class="hint">(--max-required)</span></label><input type="number" id="opt-max-required" step="1" value="2"></div>
+<div><label for="opt-asof">As of date <span class="hint">(--as-of, blank means now)</span></label><input type="text" id="opt-asof" value="2026-12-04" placeholder="2026-12-04"></div>
+<div><label for="opt-format">Output <span class="hint">(--json)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option></select></div>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/zendesk-field-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Pure logic port of zendesk_field_doctor.py. No DOM access in this
+// block. Counts the Python CLI keeps as arbitrary precision ints are BigInts
+// here, and timestamps are {micro, y, mo, d, h, mi}: BigInt microseconds
+// since the epoch (the UTC instant) plus the wall-clock fields as written,
+// which is what strftime in the CLI reports.
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
+function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function cpLen(s) { return Array.from(String(s)).length; }
+function padRightCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s += " "; n++; }
+  return s;
+}
+function padLeftCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s = " " + s; n++; }
+  return s;
+}
+function truncCp(s, n) { return Array.from(String(s)).slice(0, n).join(""); }
+function cmpPyStr(a, b) {
+  var aa = Array.from(String(a)), bb = Array.from(String(b));
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var ca = aa[i].codePointAt(0), cb = bb[i].codePointAt(0);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  if (aa.length === bb.length) return 0;
+  return aa.length < bb.length ? -1 : 1;
+}
+var NON_PRINTABLE_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}]/u;
+function pyIsPrintable(ch, cp) {
+  if (cp === 0x20) return true;
+  return !NON_PRINTABLE_RE.test(ch);
+}
+function hexPad(cp, w) {
+  var h = cp.toString(16);
+  while (h.length < w) h = "0" + h;
+  return h;
+}
+function pyRepr(s) {
+  // Mirrors CPython repr() of a str.
+  s = String(s);
+  var quote = "'";
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) quote = '"';
+  var out = quote;
+  for (const ch of s) {
+    var cp = ch.codePointAt(0);
+    if (ch === quote || ch === "\\") out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (pyIsPrintable(ch, cp)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexPad(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexPad(cp, 4);
+    else out += "\\U" + hexPad(cp, 8);
+  }
+  return out + quote;
+}
+// CSV parsing with CPython csv module semantics (lenient quoting, CR, LF or
+// CRLF row endings, quotes only special at the start of a field). A line
+// with no characters at all yields a zero-field row, like the csv module.
+function parseCsvRows(text) {
+  text = String(text).replace(/^\uFEFF/, "");
+  var rows = [], row = [], field = "";
+  var state = 0; // 0 = start of field, 1 = in field, 2 = in quoted field, 3 = quote seen in quoted field
+  var skipLF = false, touched = false;
+  function endField() { row.push(field); field = ""; }
+  function endRow() {
+    if (!touched && row.length === 0 && field === "") rows.push([]);
+    else { endField(); rows.push(row); }
+    row = []; touched = false;
+  }
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (skipLF) { skipLF = false; if (ch === "\n") continue; }
+    if (state === 2) {
+      if (ch === '"') state = 3;
+      else field += ch;
+      continue;
+    }
+    if (state === 3) {
+      if (ch === '"') { field += '"'; state = 2; continue; }
+      state = 1;
+    }
+    if (ch === ",") { endField(); state = 0; touched = true; continue; }
+    if (ch === "\r" || ch === "\n") {
+      endRow(); state = 0;
+      if (ch === "\r") skipLF = true;
+      continue;
+    }
+    if (state === 0 && ch === '"') { state = 2; touched = true; continue; }
+    field += ch; state = 1; touched = true;
+  }
+  if (state !== 0 || row.length > 0 || field !== "") endRow();
+  return rows;
+}
+function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+var MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function validDate(y, mo, d) {
+  if (y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1) return false;
+  var dim = MONTH_DAYS[mo - 1] + (mo === 2 && isLeap(y) ? 1 : 0);
+  return d <= dim;
+}
+function daysFromCivil(y, m, d) {
+  var yy = m <= 2 ? y - 1 : y;
+  var era = Math.floor(yy / 400);
+  var yoe = yy - era * 400;
+  var mp = (m + 9) % 12;
+  var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function civilFromDays(z) {
+  z += 719468;
+  var era = Math.floor(z / 146097);
+  var doe = z - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  var y = yoe + era * 400;
+  var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153);
+  var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  var mo = mp < 10 ? mp + 3 : mp - 9;
+  return { y: mo <= 2 ? y + 1 : y, mo: mo, d: d };
+}
+function isoWeek1Monday(y) {
+  var jan4 = daysFromCivil(y, 1, 4);
+  var dow = (((jan4 + 3) % 7) + 7) % 7; // Monday = 0; epoch day 0 was a Thursday
+  return jan4 - dow;
+}
+function isoWeeksInYear(y) {
+  var jan1 = daysFromCivil(y, 1, 1);
+  var dow = (((jan1 + 3) % 7) + 7) % 7;
+  return (dow === 3 || (dow === 2 && isLeap(y))) ? 53 : 52;
+}
+function makeTs(y, mo, d, h, mi, s, micro, offsetSec) {
+  var epochSec = daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s - (offsetSec || 0);
+  return { micro: BigInt(epochSec) * 1000000n + BigInt(micro), y: y, mo: mo, d: d, h: h, mi: mi };
+}
+function floorDivBig(a, b) {
+  var q = a / b;
+  if (a % b !== 0n && a < 0n) q -= 1n;
+  return q;
+}
+function daysBetween(asOf, ts) {
+  // (as_of - ts).days: timedelta days, floored.
+  return Number(floorDivBig(asOf.micro - ts.micro, 86400000000n));
+}
+function nowTs() {
+  var micro = BigInt(Date.now()) * 1000n;
+  var totalSec = floorDivBig(micro, 1000000n);
+  var days = floorDivBig(totalSec, 86400n);
+  var rem = totalSec - days * 86400n;
+  var c = civilFromDays(Number(days));
+  return { micro: micro, y: c.y, mo: c.mo, d: c.d, h: Number(rem / 3600n), mi: Number((rem % 3600n) / 60n) };
+}
+function p2(n) { return (n < 10 ? "0" : "") + n; }
+function fmtDate(ts) { return ts.y + "-" + p2(ts.mo) + "-" + p2(ts.d); }
+function fmtDateTime(ts) { return fmtDate(ts) + " " + p2(ts.h) + ":" + p2(ts.mi); }
+function parseIsoOffset(off) {
+  if (off === "") return 0;
+  var om = /^([+-])(\d{2})(?::?(\d{2}))?(?::?(\d{2}))?$/.exec(off);
+  if (!om) return null;
+  var oh = +om[2], omi = om[3] === undefined ? 0 : +om[3], osec = om[4] === undefined ? 0 : +om[4];
+  if (oh > 23 || omi > 59 || osec > 59) return null;
+  return (om[1] === "-" ? -1 : 1) * (oh * 3600 + omi * 60 + osec);
+}
+function parseIsoTime(t) {
+  var m = /^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?(?:[.,](\d+))?(.*)$/.exec(t);
+  if (!m) return null;
+  var h = +m[1];
+  var mi = m[2] === undefined ? null : +m[2];
+  var sec = m[3] === undefined ? null : +m[3];
+  var micro = m[4] === undefined ? 0 : parseInt((m[4] + "000000").slice(0, 6), 10);
+  var rest = m[5];
+  if (mi === null && sec === null && m[4] === undefined && rest !== "" &&
+      !/^[+-]/.test(rest) && rest !== "Z" && rest !== "z") {
+    // Basic-format time: HH, HHMM or HHMMSS, then fraction or offset.
+    var bm = /^(\d{2})(\d{2})?(\d{2})?(?:[.,](\d+))?(.*)$/.exec(t);
+    if (!bm) return null;
+    h = +bm[1];
+    mi = bm[2] === undefined ? 0 : +bm[2];
+    sec = bm[3] === undefined ? 0 : +bm[3];
+    micro = bm[4] === undefined ? 0 : parseInt((bm[4] + "000000").slice(0, 6), 10);
+    rest = bm[5];
+  }
+  if (mi === null) mi = 0;
+  if (sec === null) sec = 0;
+  var offsetSec = parseIsoOffset(rest);
+  if (offsetSec === null) return null;
+  if (h > 23 || mi > 59 || sec > 59) return null;
+  return { h: h, mi: mi, s: sec, micro: micro, offsetSec: offsetSec };
+}
+function isoParse(s) {
+  // Mirrors datetime.fromisoformat on Python 3.11 and newer.
+  var m, y, mo, d, rest;
+  if ((m = /^(\d{4})-W(\d{2})-(\d)/.exec(s))) {
+    var wy = +m[1], wk = +m[2], wd = +m[3];
+    if (wk < 1 || wk > isoWeeksInYear(wy) || wd < 1 || wd > 7) return null;
+    var c = civilFromDays(isoWeek1Monday(wy) + (wk - 1) * 7 + (wd - 1));
+    y = c.y; mo = c.mo; d = c.d;
+    rest = s.slice(m[0].length);
+  } else if ((m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+    if (!validDate(y, mo, d)) return null;
+    rest = s.slice(m[0].length);
+  } else if ((m = /^(\d{4})(\d{2})(\d{2})/.exec(s))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+    if (!validDate(y, mo, d)) return null;
+    rest = s.slice(m[0].length);
+  } else return null;
+  if (rest === "") return makeTs(y, mo, d, 0, 0, 0, 0, 0);
+  var tm = parseIsoTime(rest.slice(1));
+  if (!tm) return null;
+  return makeTs(y, mo, d, tm.h, tm.mi, tm.s, tm.micro, tm.offsetSec);
+}
+var STRPTIME = [
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})$/, kind: "ymd", time: "hms" },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{1,2}):(\d{1,2})$/, kind: "ymd", time: "hms" },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{1,2})$/, kind: "ymd", time: "hm" },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})$/, kind: "ymd", time: "" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2})$/, kind: "dmy", time: "hm" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2})$/, kind: "mdy", time: "hm" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, kind: "dmy", time: "" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, kind: "mdy", time: "" }
+];
+function tryStrptime(t, spec) {
+  var m = spec.re.exec(t);
+  if (!m) return null;
+  var y, mo, d, h = 0, mi = 0, s = 0;
+  if (spec.kind === "ymd") { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if (spec.kind === "dmy") { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else { mo = +m[1]; d = +m[2]; y = +m[3]; }
+  if (spec.time === "hms") { h = +m[4]; mi = +m[5]; s = +m[6]; }
+  else if (spec.time === "hm") { h = +m[4]; mi = +m[5]; }
+  if (!validDate(y, mo, d)) return null;
+  if (h > 23 || mi > 59 || s > 59) return null;
+  return makeTs(y, mo, d, h, mi, s, 0, 0);
+}
+function parseTimestamp(text) {
+  if (text === null || text === undefined) return null;
+  var t = pyStrip(String(text));
+  if (!t) return null;
+  var cand = t;
+  if (/[Zz]$/.test(cand)) cand = cand.slice(0, -1) + "+00:00";
+  var parsed = isoParse(cand);
+  if (parsed) return parsed;
+  for (var i = 0; i < STRPTIME.length; i++) {
+    parsed = tryStrptime(cand, STRPTIME[i]);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+function fmtF(x, digits) {
+  // Exact Python "%.<digits>f" formatting: round half even on the
+  // exact binary value of the double.
+  if (Number.isNaN(x)) return "nan";
+  if (x === Infinity) return "inf";
+  if (x === -Infinity) return "-inf";
+  var neg = x < 0 || (x === 0 && 1 / x < 0);
+  var dv = new DataView(new ArrayBuffer(8));
+  dv.setFloat64(0, Math.abs(x));
+  var bits = dv.getBigUint64(0);
+  var exp = Number((bits >> 52n) & 0x7ffn);
+  var frac = bits & ((1n << 52n) - 1n);
+  var mant, e2;
+  if (exp === 0) { mant = frac; e2 = -1074; }
+  else { mant = frac | (1n << 52n); e2 = exp - 1075; }
+  var num = mant * (5n ** BigInt(digits));
+  var e = e2 + digits;
+  var q;
+  if (e >= 0) q = num << BigInt(e);
+  else {
+    var den = 1n << BigInt(-e);
+    q = num / den;
+    var r = num % den;
+    if (r * 2n > den || (r * 2n === den && (q & 1n) === 1n)) q += 1n;
+  }
+  var s = q.toString();
+  if (digits > 0) {
+    while (s.length <= digits) s = "0" + s;
+    s = s.slice(0, s.length - digits) + "." + s.slice(s.length - digits);
+  }
+  return (neg ? "-" : "") + s;
+}
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "number") return String(value);
+  if (value.__pyfloat) return pyFloatRepr(value.v);
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  var keys = Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(value[k], ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+function fmt1(x) { return fmtF(x, 1); }
+function PyFloat(v) { return { __pyfloat: true, v: v }; }
+function pyRound1(x) { return PyFloat(Number(fmtF(x, 1))); }
+function pyFloatRepr(x) {
+  // Mirrors CPython repr() of a float, as json.dumps emits it.
+  if (Number.isNaN(x)) return "NaN";
+  if (x === Infinity) return "Infinity";
+  if (x === -Infinity) return "-Infinity";
+  if (x === 0) return (1 / x < 0) ? "-0.0" : "0.0";
+  var sign = x < 0 ? "-" : "";
+  var s = String(Math.abs(x));
+  var mant = s, expPart = 0, ei = s.indexOf("e");
+  if (ei >= 0) { mant = s.slice(0, ei); expPart = parseInt(s.slice(ei + 1), 10); }
+  var dot = mant.indexOf(".");
+  var intPart = dot >= 0 ? mant.slice(0, dot) : mant;
+  var fracPart = dot >= 0 ? mant.slice(dot + 1) : "";
+  var digits = intPart + fracPart;
+  var decExp = intPart.length + expPart;
+  var lead = 0;
+  while (lead < digits.length && digits[lead] === "0") lead++;
+  digits = digits.slice(lead);
+  decExp -= lead;
+  var trail = digits.length;
+  while (trail > 1 && digits[trail - 1] === "0") trail--;
+  digits = digits.slice(0, trail);
+  if (decExp <= -4 || decExp >= 17) {
+    var e = decExp - 1;
+    var m = digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "");
+    var es = String(Math.abs(e));
+    if (es.length < 2) es = "0" + es;
+    return sign + m + "e" + (e < 0 ? "-" : "+") + es;
+  }
+  if (decExp <= 0) return sign + "0." + "0".repeat(-decExp) + digits;
+  if (decExp >= digits.length) {
+    return sign + digits + "0".repeat(decExp - digits.length) + ".0";
+  }
+  return sign + digits.slice(0, decExp) + "." + digits.slice(decExp);
+}
+function bitLenBig(n) { return n.toString(2).length; }
+function rationalToDouble(num, den) {
+  // Correctly rounded num/den as a double, like Python int/int.
+  if (num === 0n) return 0;
+  var neg = num < 0n;
+  var n = neg ? -num : num, d = den;
+  var e = bitLenBig(n) - bitLenBig(d);
+  function cmpPow2(exp) {
+    // Compare n/d with 2^exp.
+    if (exp >= 0) {
+      var rhs = d << BigInt(exp);
+      return n < rhs ? -1 : (n > rhs ? 1 : 0);
+    }
+    var lhs = n << BigInt(-exp);
+    return lhs < d ? -1 : (lhs > d ? 1 : 0);
+  }
+  if (cmpPow2(e) < 0) e--;
+  var shift = 52 - e;
+  var q, r, divisor;
+  if (shift >= 0) {
+    var scaled = n << BigInt(shift);
+    q = scaled / d; r = scaled % d; divisor = d;
+  } else {
+    divisor = d << BigInt(-shift);
+    q = n / divisor; r = n % divisor;
+  }
+  if (r * 2n > divisor || (r * 2n === divisor && (q & 1n) === 1n)) q += 1n;
+  if (q >= (1n << 53n)) { q >>= 1n; e++; }
+  if (e > 1023) throw new Error("integer division result too large for a float");
+  var dv = new DataView(new ArrayBuffer(8));
+  if (e >= -1022) {
+    var bits = (BigInt(e + 1023) << 52n) | (q - (1n << 52n));
+    if (neg) bits |= 1n << 63n;
+    dv.setBigUint64(0, bits);
+    return dv.getFloat64(0);
+  }
+  // Subnormal or zero: scale the mantissa down.
+  var drop = -1022 - e;
+  var m = q >> BigInt(drop);
+  var rem = q - (m << BigInt(drop));
+  var half = 1n << BigInt(drop - 1);
+  if (rem > half || (rem === half && (m & 1n) === 1n)) m += 1n;
+  var sbits = m;
+  if (neg) sbits |= 1n << 63n;
+  dv.setBigUint64(0, sbits);
+  return dv.getFloat64(0);
+}
+function pyFloatSum(values) {
+  // CPython 3.12 built-in sum() over floats: Neumaier summation.
+  var total = 0, comp = 0;
+  for (var i = 0; i < values.length; i++) {
+    var x = values[i];
+    var t = total + x;
+    if (Math.abs(total) >= Math.abs(x)) comp += (total - t) + x;
+    else comp += (x - t) + total;
+    total = t;
+  }
+  return total + comp;
+}
+function findColumn(header, aliases) {
+  for (var i = 0; i < aliases.length; i++) {
+    if (header.indexOf(aliases[i]) >= 0) return aliases[i];
+  }
+  return null;
+}
+function rowCells(header, raw) {
+  var cells = new Map();
+  for (var j = 0; j < header.length; j++) cells.set(header[j], pyStrip(raw[j]));
+  return cells;
+}
+function cellOf(cells, column) {
+  if (column === null) return "";
+  return cells.has(column) ? cells.get(column) : "";
+}
+function isBlankRow(raw) {
+  return raw.length === 0 || raw.every(function (c) { return pyStrip(c) === ""; });
+}
+function checkCsvText(text) {
+  if (String(text).indexOf("\0") >= 0) throw new Error("line contains NUL");
+}
+var PY_INT_RE = /^[+-]?[0-9](?:_?[0-9])*$/;
+var PY_FLOAT_RE = /^[+-]?(?:(?:[0-9](?:_?[0-9])*)?\.(?:[0-9](?:_?[0-9])*)?|[0-9](?:_?[0-9])*\.)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$|^[+-]?[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?$/;
+function pyFloatValue(t) {
+  // Value of a Python float() literal, or null when float() rejects it.
+  var lowered = t.toLowerCase();
+  if (lowered === "inf" || lowered === "+inf" ||
+      lowered === "infinity" || lowered === "+infinity") return Infinity;
+  if (lowered === "-inf" || lowered === "-infinity") return -Infinity;
+  if (lowered === "nan" || lowered === "+nan" || lowered === "-nan") return NaN;
+  if (!PY_FLOAT_RE.test(t)) return null;
+  if (!/[0-9]/.test(t.split(/[eE]/)[0])) return null;
+  return Number(t.replace(/_/g, ""));
+}
+function parseBigIntOption(v, defVal, flagName) {
+  if (v === undefined || v === null || v === "") return defVal;
+  if (typeof v === "bigint") return v;
+  if (typeof v === "number") {
+    if (Number.isInteger(v)) return BigInt(v);
+    throw new Error("argument " + flagName + ": invalid int value: " + pyRepr(String(v)));
+  }
+  var t = pyStrip(String(v));
+  if (PY_INT_RE.test(t)) {
+    var neg = t[0] === "-";
+    var digits = t.replace(/^[+-]/, "").replace(/_/g, "");
+    var val = BigInt(digits);
+    return neg ? -val : val;
+  }
+  throw new Error("argument " + flagName + ": invalid int value: " + pyRepr(String(v)));
+}
+function parseFloatOption(v, defVal, flagName) {
+  if (v === undefined || v === null || v === "") return defVal;
+  if (typeof v === "number") return v;
+  var t = pyStrip(String(v));
+  var val = pyFloatValue(t);
+  if (val === null) {
+    throw new Error("argument " + flagName + ": invalid float value: " + pyRepr(String(v)));
+  }
+  return val;
+}
+function parseAsOfOption(v) {
+  if (v === undefined || v === null || String(v) === "") return nowTs();
+  var asOf = parseTimestamp(String(v));
+  if (asOf === null) {
+    throw new Error("--as-of " + pyRepr(String(v)) + " is not a readable date");
+  }
+  return asOf;
+}
+var FIELD_TYPES = ["text", "textarea", "checkbox", "date", "integer",
+  "decimal", "dropdown", "multiselect", "regexp", "tagger"];
+var OPTION_TYPES = ["dropdown", "multiselect", "tagger"];
+var CATEGORY_MIN_VALUES = 2;
+var CATEGORY_MAX_VALUES = 10;
+var CATEGORY_MAX_VALUE_LENGTH = 40;
+var TRUE_VALUES = ["true", "yes", "1", "active"];
+var FALSE_VALUES = ["false", "no", "0", "inactive"];
+function Finding(field, check, severity, message, line) {
+  return { field: field, check: check, severity: severity, message: message, line: line };
+}
+function findingStr(f) {
+  return f.severity.toUpperCase() + " [" + f.check + "] " + f.field + ": " + f.message;
+}
+function parseCount(text) {
+  // Returns {value: BigInt or null, valid: bool}, mirroring parse_count.
+  if (text === null || text === undefined) return { value: null, valid: true };
+  var t = pyStrip(String(text)).split(",").join("");
+  if (t === "") return { value: null, valid: true };
+  if (!PY_INT_RE.test(t)) return { value: null, valid: false };
+  var neg = t[0] === "-";
+  var v = BigInt(t.replace(/^[+-]/, "").replace(/_/g, ""));
+  if (neg) v = -v;
+  if (v < 0n) return { value: null, valid: false };
+  return { value: v, valid: true };
+}
+function parseFlag(text, defVal) {
+  if (text === null || text === undefined) return { value: defVal, valid: true };
+  var lowered = pyStrip(String(text)).toLowerCase();
+  if (!lowered) return { value: defVal, valid: true };
+  if (TRUE_VALUES.indexOf(lowered) >= 0) return { value: true, valid: true };
+  if (FALSE_VALUES.indexOf(lowered) >= 0) return { value: false, valid: true };
+  return { value: defVal, valid: false };
+}
+function parseSemicolonList(text) {
+  if (text === null || text === undefined) return [];
+  return String(text).split(";").map(function (item) { return pyStrip(item); })
+    .filter(function (item) { return item !== ""; });
+}
+function parseOptions(text) {
+  return parseSemicolonList(text).map(function (entry) {
+    var colon = entry.indexOf(":");
+    if (colon >= 0) {
+      var label = pyStrip(entry.slice(0, colon));
+      var tag = pyStrip(entry.slice(colon + 1));
+      return [label, tag ? tag : null];
+    }
+    return [entry, null];
+  });
+}
+function normalizeText(text) {
+  var lowered = String(text).toLowerCase();
+  var cleaned = [];
+  var previousWasSpace = true;
+  for (const ch of lowered) {
+    if (/[\p{L}\p{N}]/u.test(ch)) {
+      cleaned.push(ch);
+      previousWasSpace = false;
+    } else if (!previousWasSpace) {
+      cleaned.push(" ");
+      previousWasSpace = true;
+    }
+  }
+  return pyStrip(cleaned.join(""));
+}
+function bigToFloat(v) {
+  var f = Number(v);
+  if (!Number.isFinite(f)) throw new Error("int too large to convert to float");
+  return f;
+}
+function fillRate(field) {
+  var withValue = field.tickets_with_value;
+  var total = field.total_tickets_sampled;
+  if (withValue === null || total === null || total === 0n) return null;
+  if (withValue > total) return null;
+  return bigToFloat(withValue) * 100.0 / bigToFloat(total);
+}
+function isLowFill(field, minFill) {
+  if (!field.active) return false;
+  var rate = fillRate(field);
+  if (rate === null) return false;
+  return rate < minFill;
+}
+function parseFields(text, asOf) {
+  var allRows = parseCsvRows(text);
+  if (!allRows.length) {
+    throw new Error("<text> is empty, no header row found");
+  }
+  var header = allRows[0].map(function (name) { return pyStrip(name); });
+  if (header.length) header[0] = header[0].replace(/^\uFEFF+/, "");
+  var idCol = findColumn(header, ["field_id", "field", "id"]);
+  if (idCol === null) {
+    throw new Error("<text> has no field_id column (header is: " + header.join(", ") + ")");
+  }
+  var titleCol = findColumn(header, ["field_title", "title", "name"]);
+  var typeCol = findColumn(header, ["field_type", "type", "kind"]);
+  var activeCol = findColumn(header, ["active", "is_active", "enabled"]);
+  var solveCol = findColumn(header,
+    ["required_to_solve", "required_on_solve", "solve_required"]);
+  var submitCol = findColumn(header,
+    ["required_to_submit", "required_on_submit", "submit_required"]);
+  var visibleCol = findColumn(header,
+    ["visible_to_end_users", "visible_to_end_user", "visible"]);
+  var descriptionCol = findColumn(header, ["description", "desc"]);
+  var optionsCol = findColumn(header, ["options", "option_labels"]);
+  var optionCountCol = findColumn(header,
+    ["option_count", "options_count", "option_total"]);
+  var withValueCol = findColumn(header,
+    ["tickets_with_value", "filled_tickets", "tickets_filled"]);
+  var totalCol = findColumn(header,
+    ["total_tickets_sampled", "total_sampled", "sampled_tickets", "total_tickets"]);
+  var createdCol = findColumn(header, ["created_at", "created", "created_date"]);
+  var lastUsedCol = findColumn(header, ["last_used_at", "last_used", "last_used_date"]);
+  var formsCol = findColumn(header, ["forms", "ticket_forms", "form"]);
+  var sampleValuesCol = findColumn(header,
+    ["sample_values", "values", "distinct_values"]);
+  var findings = [], fields = [], seenIds = new Set();
+  function flagFinding(fieldId, lineNumber, label, raw, treated) {
+    findings.push(Finding(fieldId, "invalid-flag", "error",
+      label + " flag " + pyRepr(raw) +
+      " is not true, false, yes, no, 1, 0, active, or inactive, so the " +
+      "field was treated as " + treated, lineNumber));
+  }
+  for (var idx = 1; idx < allRows.length; idx++) {
+    var raw = allRows[idx], lineNumber = idx + 1;
+    if (isBlankRow(raw)) continue;
+    if (raw.length !== header.length) {
+      findings.push(Finding("row " + lineNumber, "malformed-row", "error",
+        "row has " + raw.length + " fields but the header has " + header.length +
+        ", so the row was skipped", lineNumber));
+      continue;
+    }
+    var cells = rowCells(header, raw);
+    var idCell = cellOf(cells, idCol);
+    var fieldId = idCell || "row " + lineNumber;
+    var title = cellOf(cells, titleCol);
+    if (!title) {
+      findings.push(Finding(fieldId, "empty-title", "error",
+        "row has no field title, so the row was skipped", lineNumber));
+      continue;
+    }
+    if (idCell && seenIds.has(idCell)) {
+      findings.push(Finding(fieldId, "duplicate-field-id", "error",
+        "field id appears more than once in the export, so the field was exported twice",
+        lineNumber));
+    } else if (idCell) {
+      seenIds.add(idCell);
+    }
+    var fieldType = typeCol !== null ? cellOf(cells, typeCol).toLowerCase() : "";
+    if (FIELD_TYPES.indexOf(fieldType) < 0) {
+      findings.push(Finding(fieldId, "invalid-field-type", "error",
+        "field type " + pyRepr(typeCol !== null ? cellOf(cells, typeCol) : "") +
+        " is not one of " + FIELD_TYPES.join(", ") +
+        ", so the type checks were skipped", lineNumber));
+    }
+    var active = true;
+    if (activeCol !== null) {
+      var pa = parseFlag(cellOf(cells, activeCol), true);
+      active = pa.value;
+      if (!pa.valid) flagFinding(fieldId, lineNumber, "active",
+        cellOf(cells, activeCol), "active");
+    }
+    var requiredToSolve = false;
+    if (solveCol !== null) {
+      var ps = parseFlag(cellOf(cells, solveCol), false);
+      requiredToSolve = ps.value;
+      if (!ps.valid) flagFinding(fieldId, lineNumber, "required_to_solve",
+        cellOf(cells, solveCol), "not required to solve");
+    }
+    var requiredToSubmit = false;
+    if (submitCol !== null) {
+      var pb = parseFlag(cellOf(cells, submitCol), false);
+      requiredToSubmit = pb.value;
+      if (!pb.valid) flagFinding(fieldId, lineNumber, "required_to_submit",
+        cellOf(cells, submitCol), "not required to submit");
+    }
+    var visible = true;
+    if (visibleCol !== null) {
+      var pv = parseFlag(cellOf(cells, visibleCol), true);
+      visible = pv.value;
+      if (!pv.valid) flagFinding(fieldId, lineNumber, "visible_to_end_users",
+        cellOf(cells, visibleCol), "visible");
+    }
+    var options = parseOptions(cellOf(cells, optionsCol));
+    var optionCount = null;
+    if (optionCountCol !== null) {
+      var poc = parseCount(cellOf(cells, optionCountCol));
+      optionCount = poc.value;
+      if (!poc.valid) {
+        findings.push(Finding(fieldId, "invalid-count", "error",
+          "option_count " + pyRepr(cellOf(cells, optionCountCol)) +
+          " is not a valid non-negative whole number", lineNumber));
+      }
+    }
+    if (optionCount !== null && optionCount !== BigInt(options.length)) {
+      findings.push(Finding(fieldId, "option-count-mismatch", "error",
+        "option_count is " + optionCount.toString() + " but " + options.length +
+        " options are listed, so the export disagrees with itself", lineNumber));
+    }
+    var ticketsWithValue = null;
+    if (withValueCol !== null) {
+      var pwv = parseCount(cellOf(cells, withValueCol));
+      ticketsWithValue = pwv.value;
+      if (!pwv.valid) {
+        findings.push(Finding(fieldId, "invalid-count", "error",
+          "tickets_with_value " + pyRepr(cellOf(cells, withValueCol)) +
+          " is not a valid non-negative whole number", lineNumber));
+      }
+    }
+    var totalSampled = null;
+    if (totalCol !== null) {
+      var pts = parseCount(cellOf(cells, totalCol));
+      totalSampled = pts.value;
+      if (!pts.valid) {
+        findings.push(Finding(fieldId, "invalid-count", "error",
+          "total_tickets_sampled " + pyRepr(cellOf(cells, totalCol)) +
+          " is not a valid non-negative whole number", lineNumber));
+      }
+    }
+    var fillExceedsTotal = false;
+    if (ticketsWithValue !== null && totalSampled !== null &&
+        ticketsWithValue > totalSampled) {
+      fillExceedsTotal = true;
+      findings.push(Finding(fieldId, "fill-count-exceeds-total", "error",
+        "tickets_with_value is " + ticketsWithValue.toString() + " but only " +
+        totalSampled.toString() +
+        " tickets were sampled, so the counts cannot both be right", lineNumber));
+    }
+    var record = {
+      id: fieldId,
+      title: title,
+      type: fieldType,
+      active: active,
+      required_to_solve: requiredToSolve,
+      required_to_submit: requiredToSubmit,
+      visible_to_end_users: visible,
+      description: cellOf(cells, descriptionCol),
+      options: options,
+      option_count: optionCount,
+      tickets_with_value: ticketsWithValue,
+      total_tickets_sampled: totalSampled,
+      fill_exceeds_total: fillExceedsTotal,
+      created_at: null,
+      last_used_at: null,
+      forms: parseSemicolonList(cellOf(cells, formsCol)),
+      sample_values: parseSemicolonList(cellOf(cells, sampleValuesCol)),
+      line: lineNumber
+    };
+    var tsSpecs = [
+      [createdCol, "created_at", "created_at"],
+      [lastUsedCol, "last_used_at", "last_used_at"]
+    ];
+    for (var si = 0; si < tsSpecs.length; si++) {
+      var col = tsSpecs[si][0], key = tsSpecs[si][1], label = tsSpecs[si][2];
+      if (col === null) continue;
+      var rawVal = cellOf(cells, col);
+      if (!rawVal) continue;
+      var parsed = parseTimestamp(rawVal);
+      if (parsed === null) {
+        findings.push(Finding(fieldId, "invalid-timestamp", "error",
+          label + " " + pyRepr(rawVal) + " is not a readable date", lineNumber));
+      } else {
+        record[key] = parsed;
+        if (parsed.micro > asOf.micro) {
+          findings.push(Finding(fieldId, "future-timestamp", "error",
+            label + " " + fmtDateTime(parsed) + " is after the as-of date " +
+            fmtDateTime(asOf), lineNumber));
+        }
+      }
+    }
+    fields.push(record);
+  }
+  return { fields: fields, findings: findings };
+}
+function carriesCategoryData(field) {
+  if (field.type !== "text") return false;
+  var values = field.sample_values;
+  if (!values.length) return false;
+  var distinct = new Set(values.map(function (v) { return v.toLowerCase(); }));
+  if (distinct.size < CATEGORY_MIN_VALUES || distinct.size > CATEGORY_MAX_VALUES) {
+    return false;
+  }
+  return values.every(function (v) { return cpLen(v) <= CATEGORY_MAX_VALUE_LENGTH; });
+}
+function audit(fields, minFill, maxRequired) {
+  var findings = [];
+  var seenTitles = new Map();
+  fields.forEach(function (field) {
+    var fieldId = field.id;
+    var normalizedTitle = normalizeText(field.title);
+    if (seenTitles.has(normalizedTitle)) {
+      findings.push(Finding(fieldId, "duplicate-title", "error",
+        "title " + pyRepr(field.title) + " duplicates field " +
+        seenTitles.get(normalizedTitle) +
+        " once case and separators are ignored, so agents see two " +
+        "fields with the same name", field.line));
+    } else {
+      seenTitles.set(normalizedTitle, fieldId);
+    }
+    if (isLowFill(field, minFill)) {
+      var rate = fillRate(field);
+      findings.push(Finding(fieldId, "low-fill", "error",
+        "field is filled on " + fmt1(rate) + "% of sampled tickets (" +
+        field.tickets_with_value.toString() + " of " +
+        field.total_tickets_sampled.toString() +
+        "), below the minimum of " + fmt1(minFill) + "%", field.line));
+    } else if (field.active && fillRate(field) === null && !field.fill_exceeds_total) {
+      findings.push(Finding(fieldId, "unknown-fill-rate", "warning",
+        "fill rate cannot be computed because tickets_with_value or " +
+        "total_tickets_sampled is missing or zero", field.line));
+    }
+    if (!field.description) {
+      findings.push(Finding(fieldId, "no-description", "warning",
+        "field has no description, so agents cannot tell what it is for",
+        field.line));
+    }
+    if (OPTION_TYPES.indexOf(field.type) >= 0) {
+      if (!field.options.length) {
+        findings.push(Finding(fieldId, "dropdown-no-options", "error",
+          "dropdown field has no options, so agents have nothing to pick from",
+          field.line));
+      }
+    } else if (field.options.length) {
+      findings.push(Finding(fieldId, "options-on-non-dropdown", "warning",
+        "field of type " + pyRepr(field.type) + " lists " + field.options.length +
+        " options, but only dropdown, multiselect, and tagger fields use options",
+        field.line));
+    }
+    if (OPTION_TYPES.indexOf(field.type) >= 0 && field.options.length) {
+      var labelCounts = new Map();
+      field.options.forEach(function (opt) {
+        var k = normalizeText(opt[0]);
+        labelCounts.set(k, (labelCounts.get(k) || 0) + 1);
+      });
+      Array.from(labelCounts.keys()).sort(cmpPyStr).forEach(function (label) {
+        if (labelCounts.get(label) > 1) {
+          findings.push(Finding(fieldId, "duplicate-options", "error",
+            "option label " + pyRepr(label) + " appears " + labelCounts.get(label) +
+            " times, so agents see the same choice twice", field.line));
+        }
+      });
+      var tagCounts = new Map();
+      field.options.forEach(function (opt) {
+        if (opt[1] === null) return;
+        var k = pyStrip(opt[1]).toLowerCase();
+        tagCounts.set(k, (tagCounts.get(k) || 0) + 1);
+      });
+      Array.from(tagCounts.keys()).sort(cmpPyStr).forEach(function (tag) {
+        if (tagCounts.get(tag) > 1) {
+          findings.push(Finding(fieldId, "duplicate-options", "error",
+            "option tag " + pyRepr(tag) + " appears " + tagCounts.get(tag) +
+            " times, so two choices store the same tag", field.line));
+        }
+      });
+      var normalizedLabels = field.options.map(function (opt) {
+        return normalizeText(opt[0]);
+      });
+      var seenPairs = new Set();
+      for (var i = 0; i < normalizedLabels.length; i++) {
+        for (var j = i + 1; j < normalizedLabels.length; j++) {
+          var first = normalizedLabels[i], second = normalizedLabels[j];
+          if (first === second) continue;
+          var pair = [first, second].sort(cmpPyStr);
+          var pairKey = pair[0] + "\0" + pair[1];
+          if (seenPairs.has(pairKey)) continue;
+          if (second.startsWith(first + " ") || first.startsWith(second + " ")) {
+            seenPairs.add(pairKey);
+            findings.push(Finding(fieldId, "overlapping-options", "warning",
+              "option labels " + pyRepr(first) + " and " + pyRepr(second) +
+              " overlap, one is the other with extra words, so agents cannot " +
+              "tell them apart", field.line));
+          }
+        }
+      }
+    }
+    if (carriesCategoryData(field)) {
+      var distinctCount = new Set(field.sample_values.map(function (v) {
+        return v.toLowerCase();
+      })).size;
+      findings.push(Finding(fieldId, "text-field-category-data", "warning",
+        "text field carries " + distinctCount + " distinct short values (" +
+        field.sample_values.slice(0, 5).join(", ") +
+        "), which is category data that should be a dropdown", field.line));
+    }
+    if (field.active && !field.forms.length) {
+      if (field.required_to_solve) {
+        findings.push(Finding(fieldId, "required-not-on-form", "error",
+          "field is required to solve but appears on no ticket form, so no " +
+          "ticket can ever be solved", field.line));
+      } else {
+        findings.push(Finding(fieldId, "no-forms", "warning",
+          "field appears on no ticket form, so no agent ever sees it",
+          field.line));
+      }
+    }
+  });
+  var requiredByForm = new Map();
+  fields.forEach(function (field) {
+    if (!field.active || !field.required_to_solve) return;
+    field.forms.forEach(function (form) {
+      if (!requiredByForm.has(form)) requiredByForm.set(form, []);
+      requiredByForm.get(form).push(field);
+    });
+  });
+  Array.from(requiredByForm.keys()).sort(cmpPyStr).forEach(function (form) {
+    var required = requiredByForm.get(form);
+    if (BigInt(required.length) > maxRequired) {
+      findings.push(Finding("form:" + form, "too-many-required", "error",
+        "form " + pyRepr(form) + " carries " + required.length +
+        " required-to-solve fields (" +
+        required.map(function (item) { return item.id; }).join(", ") +
+        "), more than the maximum of " + maxRequired.toString() +
+        ", so agents pick whatever is first in the list and data quality falls",
+        null));
+    }
+  });
+  return findings;
+}
+function riskLevel(score) {
+  if (score >= 20) return "HIGH";
+  if (score >= 6) return "MEDIUM";
+  return "LOW";
+}
+function summarize(fields, findings) {
+  function countCheck(name) {
+    return findings.filter(function (f) { return f.check === name; }).length;
+  }
+  var errors = findings.filter(function (f) { return f.severity === "error"; }).length;
+  var active = fields.filter(function (f) { return f.active; }).length;
+  var dropdowns = fields.filter(function (f) {
+    return OPTION_TYPES.indexOf(f.type) >= 0;
+  }).length;
+  var textFields = fields.filter(function (f) {
+    return f.type === "text" || f.type === "textarea";
+  }).length;
+  var knownRates = [];
+  fields.forEach(function (field) {
+    if (!field.active) return;
+    var rate = fillRate(field);
+    if (rate !== null) knownRates.push(rate);
+  });
+  var average = knownRates.length
+    ? pyFloatSum(knownRates) / knownRates.length : null;
+  var lowest = null, mostFilled = null;
+  fields.forEach(function (field) {
+    var rate = fillRate(field);
+    if (rate === null) return;
+    if (field.active && (lowest === null || rate < lowest.rate)) {
+      lowest = { field: field.id, title: field.title, rate: rate };
+    }
+    if (mostFilled === null ||
+        field.tickets_with_value > mostFilled.tickets_with_value) {
+      mostFilled = { field: field.id, title: field.title,
+        tickets_with_value: field.tickets_with_value };
+    }
+  });
+  var perField = fields.map(function (field) {
+    var fieldErrors = 0, fieldWarnings = 0;
+    findings.forEach(function (item) {
+      if (item.line === field.line) {
+        if (item.severity === "error") fieldErrors++;
+        else fieldWarnings++;
+      }
+    });
+    var score = 10 * fieldErrors + 3 * fieldWarnings;
+    var rate = fillRate(field);
+    return {
+      field: field.id,
+      title: field.title,
+      type: field.type || "(unknown)",
+      fill_rate: rate !== null ? pyRound1(rate) : null,
+      tickets_with_value: field.tickets_with_value,
+      total_tickets_sampled: field.total_tickets_sampled,
+      errors: fieldErrors,
+      warnings: fieldWarnings,
+      score: score,
+      risk: riskLevel(score)
+    };
+  });
+  perField.sort(function (a, b) {
+    var aNone = a.fill_rate === null, bNone = b.fill_rate === null;
+    if (aNone !== bNone) return aNone ? 1 : -1;
+    var av = aNone ? 0.0 : a.fill_rate.v;
+    var bv = bNone ? 0.0 : b.fill_rate.v;
+    if (av !== bv) return av < bv ? -1 : 1;
+    return cmpPyStr(a.field, b.field);
+  });
+  return {
+    fields: fields.length,
+    active: active,
+    inactive: fields.length - active,
+    dropdowns: dropdowns,
+    text_fields: textFields,
+    findings: findings.length,
+    errors: errors,
+    warnings: findings.length - errors,
+    low_fill: countCheck("low-fill"),
+    no_description: countCheck("no-description"),
+    duplicate_options: countCheck("duplicate-options"),
+    overlapping_options: countCheck("overlapping-options"),
+    duplicate_titles: countCheck("duplicate-title"),
+    no_forms: countCheck("no-forms"),
+    required_not_on_form: countCheck("required-not-on-form"),
+    text_category: countCheck("text-field-category-data"),
+    forms_over_required: countCheck("too-many-required"),
+    average_fill: average !== null ? pyRound1(average) : null,
+    lowest_fill: lowest !== null ? {
+      field: lowest.field, title: lowest.title,
+      fill_rate: pyRound1(lowest.rate)
+    } : null,
+    most_filled: mostFilled,
+    per_field: perField
+  };
+}
+function renderText(findings, summary) {
+  var lines = findings.map(findingStr);
+  lines.push("");
+  lines.push("Fields: " + summary.fields + ", active: " + summary.active +
+    ", inactive: " + summary.inactive + ", dropdowns: " + summary.dropdowns +
+    ", text fields: " + summary.text_fields + ", findings: " + summary.findings +
+    ", errors: " + summary.errors + ", warnings: " + summary.warnings);
+  lines.push("Low fill: " + summary.low_fill +
+    ", no description: " + summary.no_description +
+    ", duplicate options: " + summary.duplicate_options +
+    ", overlapping options: " + summary.overlapping_options +
+    ", duplicate titles: " + summary.duplicate_titles +
+    ", no forms: " + summary.no_forms +
+    ", required not on form: " + summary.required_not_on_form +
+    ", text category data: " + summary.text_category +
+    ", forms over required limit: " + summary.forms_over_required);
+  lines.push("");
+  lines.push("Per-field fill-rate table (lowest first):");
+  lines.push(padRightCp("field", 8) + " " + padRightCp("title", 24) + " " +
+    padRightCp("type", 11) + " " + padLeftCp("fill", 7) + " " +
+    padLeftCp("with", 6) + " " + padLeftCp("total", 6) + " " +
+    padLeftCp("errors", 6) + " " + padLeftCp("warnings", 8) + " " +
+    padLeftCp("score", 5) + " " + padRightCp("risk", 6));
+  summary.per_field.forEach(function (entry) {
+    var fillText = entry.fill_rate !== null ? fmt1(entry.fill_rate.v) + "%" : "n/a";
+    var withText = entry.tickets_with_value !== null
+      ? entry.tickets_with_value.toString() : "-";
+    var totalText = entry.total_tickets_sampled !== null
+      ? entry.total_tickets_sampled.toString() : "-";
+    lines.push(padRightCp(entry.field, 8) + " " +
+      padRightCp(truncCp(entry.title, 24), 24) + " " +
+      padRightCp(entry.type, 11) + " " + padLeftCp(fillText, 7) + " " +
+      padLeftCp(withText, 6) + " " + padLeftCp(totalText, 6) + " " +
+      padLeftCp(String(entry.errors), 6) + " " +
+      padLeftCp(String(entry.warnings), 8) + " " +
+      padLeftCp(String(entry.score), 5) + " " + padRightCp(entry.risk, 6));
+  });
+  lines.push("");
+  lines.push("Fill-rate summary:");
+  if (summary.average_fill !== null) {
+    lines.push("Average fill rate: " + fmt1(summary.average_fill.v) + "%");
+  } else {
+    lines.push("Average fill rate: n/a");
+  }
+  if (summary.lowest_fill !== null) {
+    lines.push("Lowest fill: " + summary.lowest_fill.field + " (" +
+      summary.lowest_fill.title + ") at " + fmt1(summary.lowest_fill.fill_rate.v) + "%");
+  }
+  if (summary.most_filled !== null) {
+    lines.push("Most filled: " + summary.most_filled.field + " (" +
+      summary.most_filled.title + ") with " +
+      summary.most_filled.tickets_with_value.toString() +
+      " tickets carrying a value");
+  }
+  if (summary.findings === 0) {
+    lines.push("");
+    lines.push("All fields clean.");
+  }
+  return lines.join("\n") + "\n";
+}
+function renderJson(findings, summary) {
+  var findingsList = findings.map(function (f) {
+    return { field: f.field, check: f.check, severity: f.severity, message: f.message };
+  });
+  var finalObj = {};
+  Object.keys(summary).forEach(function (k) {
+    finalObj[k] = k === "findings" ? findingsList : summary[k];
+  });
+  return pyJson(finalObj, 0) + "\n";
+}
+window.runTool = function (csvText, options) {
+  options = options || {};
+  try {
+    var minFill = parseFloatOption(options.minFill, 5.0, "--min-fill");
+    var maxRequired = parseBigIntOption(options.maxRequired, 2n, "--max-required");
+    if (minFill < 0 || minFill > 100) {
+      return "ERROR: --min-fill must be between 0 and 100\n";
+    }
+    if (maxRequired < 0n) return "ERROR: --max-required must be at least 0\n";
+    var asOf = parseAsOfOption(options.asOf);
+    var parsed = parseFields(
+      csvText === undefined || csvText === null ? "" : String(csvText), asOf);
+    var findings = parsed.findings.concat(audit(parsed.fields, minFill, maxRequired));
+    var summary = summarize(parsed.fields, findings);
+    if (options.json) return renderJson(findings, summary);
+    return renderText(findings, summary);
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+</script>
+<script>
+var SAMPLE = "field_id,field_title,field_type,active,required_to_solve,required_to_submit,visible_to_end_users,description,options,option_count,tickets_with_value,total_tickets_sampled,created_at,last_used_at,forms,sample_values\nF-101,Order number,text,true,false,true,true,Customer order number from the store,,0,850,1000,2026-01-10,2026-12-03,Default ticket form,\nF-102,Issue category,dropdown,true,true,false,true,Category of the issue,Billing;Technical;Refund;Billing issue,4,720,1000,2026-01-10,2026-12-02,Default ticket form;Billing form,\nF-103,Priority level,dropdown,true,false,false,true,How urgent the ticket is,Low;Medium;High;Urgent,4,690,1000,2026-01-12,2026-12-03,Default ticket form,\nF-104,Legacy region code,text,true,false,false,false,,,0,12,1000,2025-06-01,2025-08-01,,\nF-105,Refund reason,dropdown,true,true,false,true,Why the customer wants a refund,Damaged;Wrong item;Changed mind;Damaged,4,40,1000,2026-02-01,2026-11-20,Default ticket form,\nF-106,Escalation level,dropdown,true,true,false,false,Which support tier handles the ticket,L1;L2;L3,3,55,1000,2026-02-05,2026-11-28,Default ticket form,\nF-107,ORDER NUMBER,text,true,false,true,true,Duplicate of the order number field,,0,600,1000,2026-03-01,2026-12-01,Support form,\nF-108,Preferred contact channel,text,true,false,false,true,How the customer wants to be reached,,0,400,1000,2026-03-10,2026-12-02,Default ticket form,Email;Phone;Chat;WhatsApp\nF-109,Internal notes,textarea,true,false,false,false,,,0,950,1000,2026-01-20,2026-12-03,Internal form,\nF-110,Old ticket source,dropdown,false,false,false,false,Where old tickets came from,Email;Phone,2,0,1000,2025-01-05,2025-03-01,,\nF-111,VIP status,checkbox,true,false,false,false,Whether the requester is a VIP,,0,25,1000,2026-04-01,2026-11-15,VIP form,\nF-112,Required but orphaned,dropdown,true,true,false,false,Required field that appears nowhere,Yes;No,2,500,1000,2026-04-10,2026-12-01,,\nF-113,Department,dropdown,true,false,false,true,Which team owns the ticket,Sales:sales;Support:support;Billing:sales,3,300,1000,2026-05-01,2026-11-25,Default ticket form,\nF-114,Product line,text,true,false,false,true,Which product the ticket is about,,0,200,1000,2026-05-10,2026-11-30,Default ticket form,Alpha;Beta;Gamma;Delta;Epsilon;Zeta;Eta;Theta;Iota;Kappa;Lambda;Mu\nF-115,Agent region,dropdown,true,false,false,false,Region of the agent who owns the ticket,EMEA;APAC;AMER,5,150,1000,2026-06-01,2026-11-22,Default ticket form,\nF-116,Empty dropdown,dropdown,true,false,false,true,Dropdown with no choices at all,,0,0,1000,2026-06-10,2026-06-10,Support form,\nF-117,Bad count field,text,true,false,false,true,Field with a broken count,,0,many,1000,2026-07-01,2026-11-20,Default ticket form,\nF-118,Bad date field,text,true,false,false,true,Field with a broken date,,0,100,1000,not-a-date,2026-11-20,Default ticket form,\nF-119,Future field,text,true,false,false,true,Field used in the future,,0,100,1000,2026-08-01,2026-12-10,Default ticket form,\nF-120,Broken row\nF-121,,text,true,false,false,true,Row with no title,,0,100,1000,2026-08-10,2026-11-20,Default ticket form,\nF-101,Second copy of F-101,text,true,false,false,true,Second export of the same field,,0,800,1000,2026-08-01,2026-11-26,Default ticket form,\nF-123,Mystery field,workflow,true,false,false,true,Field with an unknown type,,0,100,1000,2026-09-05,2026-11-25,Default ticket form,\nF-124,Maybe active,text,maybe,false,false,true,Field with a broken active flag,,0,100,1000,2026-09-10,2026-11-25,Default ticket form,\nF-125,Options on text,text,true,false,false,true,Text field carrying options,A;B,2,100,1000,2026-09-15,2026-11-25,Default ticket form,\nF-126,Shipping method,dropdown,true,false,false,true,,Standard;Express;Overnight,3,620,1000,2026-09-20,2026-12-01,Shipping form,\nF-127,Boundary fill,text,true,false,false,true,Field filled on exactly 5 percent,,0,50,1000,2026-10-01,2026-12-01,Default ticket form,\nF-128,Boundary fill below,text,true,false,false,true,Field filled on 4.9 percent,,0,49,1000,2026-10-01,2026-12-01,Default ticket form,\nF-129,Unknown fill,text,true,false,false,true,Field with no total sampled,,0,10,,2026-10-05,2026-12-01,Default ticket form,\nF-130,Zero total,text,true,false,false,true,Field with zero tickets sampled,,0,0,0,2026-10-05,2026-12-01,Default ticket form,\nF-131,Order-number,text,true,false,true,true,Third spelling of the order number field,,0,700,1000,2026-10-10,2026-12-02,Support form,\nF-132,Invoice number,text,true,true,false,true,Invoice number for billing tickets,,0,300,1000,2026-10-15,2026-11-28,Billing form,\nF-133,Payment method,dropdown,true,true,false,true,How the customer paid,Card;Bank;Cash,3,250,1000,2026-10-20,2026-11-29,Billing form,\nF-134,More filled than sampled,text,true,false,false,true,Field with impossible counts,,0,1200,1000,2026-11-01,2026-12-01,Default ticket form,\n";
+
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var lastReport = "";
+document.getElementById("file").addEventListener("change", function (ev) {
+  var f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  var reader = new FileReader();
+  reader.onload = function () { inputEl.value = String(reader.result || ""); };
+  reader.readAsText(f);
+});
+function collectOptions() {
+  var options = { json: formatEl.value === "json" };
+  options.minFill = document.getElementById("opt-min-fill").value;
+  options.maxRequired = document.getElementById("opt-max-required").value;
+  options.asOf = document.getElementById("opt-asof").value;
+  return options;
+}
+function runNow() {
+  try {
+    lastReport = window.runTool(inputEl.value, collectOptions());
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+function loadSample() {
+  inputEl.value = SAMPLE;
+  document.getElementById("opt-min-fill").value = "5";
+  document.getElementById("opt-max-required").value = "2";
+  document.getElementById("opt-asof").value = "2026-12-04";
+  formatEl.value = "text";
+}
+document.getElementById("sample").addEventListener("click", function () {
+  loadSample();
+  runNow();
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = formatEl.value === "json" ? "zendesk-field-doctor-report.json" : "zendesk-field-doctor-report.txt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+loadSample();
+runNow();
+</script>
+</body>
+</html>
