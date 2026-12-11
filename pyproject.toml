@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zendesk-field-doctor"
+version = "1.0.0"
+description = "Audit a Zendesk ticket fields CSV export for dead, duplicate, misconfigured, and over-required fields"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+zendesk-field-doctor = "zendesk_field_doctor:main_entry"
+
+[tool.setuptools]
+py-modules = ["zendesk_field_doctor"]

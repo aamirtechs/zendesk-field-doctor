@@ -1,0 +1,4 @@
+field_id,field_title,field_type,active,required_to_solve,required_to_submit,visible_to_end_users,description,options,option_count,tickets_with_value,total_tickets_sampled,created_at,last_used_at,forms,sample_values
+W-201,No description field,text,true,false,false,true,,,0,500,1000,2026-01-10,2026-12-01,Default ticket form,
+W-202,Overlapping options,dropdown,true,false,false,true,Field with overlapping choices,Billing;Billing issue;Technical,3,500,1000,2026-01-10,2026-12-01,Default ticket form,
+W-203,Unknown fill,text,true,false,false,true,Field with no total sampled,,0,10,,2026-01-10,2026-12-01,Default ticket form,

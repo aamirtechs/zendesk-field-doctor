@@ -1,0 +1,5 @@
+field_id,field_title,field_type,active,required_to_solve,required_to_submit,visible_to_end_users,description,options,option_count,tickets_with_value,total_tickets_sampled,created_at,last_used_at,forms,sample_values
+C-201,Order number,text,true,false,true,true,Customer order number from the store,,0,850,1000,2026-01-10,2026-12-01,Default ticket form,
+C-202,Issue category,dropdown,true,true,false,true,Category of the issue,Billing;Technical;Refund,3,720,1000,2026-01-10,2026-12-01,Default ticket form;Billing form,
+C-203,Priority level,dropdown,true,false,false,true,How urgent the ticket is,Low;Medium;High;Urgent,4,690,1000,2026-01-12,2026-12-01,Default ticket form,
+C-204,Invoice number,text,true,true,false,true,Invoice number for billing tickets,,0,300,1000,2026-01-15,2026-12-01,Billing form,
