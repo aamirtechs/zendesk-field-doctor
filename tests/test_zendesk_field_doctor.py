@@ -309,6 +309,17 @@ class TestParseCsv(unittest.TestCase):
             check_names(findings),
             [("F-1", "fill-count-exceeds-total", "error")])
 
+    def test_never_used_requires_an_active_field_and_blank_date(self):
+        _, findings = run_audit([one_row(last_used_at="")])
+        self.assertEqual(check_names(findings),
+                         [("F-1", "never-used", "warning")])
+        for row in (one_row(active="false", last_used_at=""),
+                    one_row(last_used_at="2020-01-01"),
+                    one_row(last_used_at="not-a-date")):
+            with self.subTest(row=row):
+                _, findings = run_audit([row])
+                self.assertNotIn("never-used", [f.check for f in findings])
+
     def test_invalid_timestamp_reported_row_still_audited(self):
         fields, findings = run_audit(
             [one_row(created_at="not-a-date",
@@ -806,8 +817,8 @@ class TestMain(unittest.TestCase):
              "--as-of", "2026-12-04", "--json"])
         self.assertEqual(code, 0)
         report = json.loads(text)
-        self.assertEqual(report["fields"], 32)
-        self.assertEqual(len(report["findings"]), 33)
+        self.assertEqual(report["fields"], 33)
+        self.assertEqual(len(report["findings"]), 34)
         self.assertEqual(report["errors"], 23)
 
     def test_out_writes_file(self):
@@ -869,10 +880,12 @@ class TestEndToEnd(unittest.TestCase):
         fields, findings = self.load("sample.csv")
         findings.extend(zfd.audit(fields, AS_OF))
         summary = zfd.summarize(fields, findings, AS_OF)
-        self.assertEqual(summary["fields"], 32)
-        self.assertEqual(summary["findings"], 33)
+        self.assertEqual([item.check for item in findings if item.field == "F-135"],
+                         ["never-used"])
+        self.assertEqual(summary["fields"], 33)
+        self.assertEqual(summary["findings"], 34)
         self.assertEqual(summary["errors"], 23)
-        self.assertEqual(summary["warnings"], 10)
+        self.assertEqual(summary["warnings"], 11)
         self.assertEqual(summary["low_fill"], 5)
         self.assertEqual(summary["no_description"], 3)
         self.assertEqual(summary["duplicate_options"], 2)

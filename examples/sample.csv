@@ -33,3 +33,4 @@ F-131,Order-number,text,true,false,true,true,Third spelling of the order number 
 F-132,Invoice number,text,true,true,false,true,Invoice number for billing tickets,,0,300,1000,2026-10-15,2026-11-28,Billing form,
 F-133,Payment method,dropdown,true,true,false,true,How the customer paid,Card;Bank;Cash,3,250,1000,2026-10-20,2026-11-29,Billing form,
 F-134,More filled than sampled,text,true,false,false,true,Field with impossible counts,,0,1200,1000,2026-11-01,2026-12-01,Default ticket form,
+F-135,Pickup reference,text,true,false,false,true,Reference for store pickup,,0,1,10,2026-12-01,,Default ticket form,
