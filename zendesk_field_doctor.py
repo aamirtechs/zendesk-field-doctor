@@ -576,6 +576,11 @@ def _parse_reader(reader, source, as_of):
                 continue
             raw = cells[column]
             if not raw:
+                if key == "last_used_at" and active:
+                    findings.append(Finding(
+                        field_id, "never-used", "warning",
+                        "active field has no last used date",
+                        line=line_number))
                 continue
             parsed = parse_timestamp(raw)
             if parsed is None:

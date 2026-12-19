@@ -180,6 +180,9 @@ misconfigured, or badly recorded field:
 
 Warnings, patterns worth investigating:
 
+* `never-used`: an active field has a blank `last_used_at` cell.
+  An old date still counts as use. A missing column does not
+  establish that a field was never used.
 * `unknown-fill-rate`: the fill rate cannot be computed
   because tickets with a value or total tickets sampled
   is missing or zero. Inactive fields skip this warning
@@ -228,6 +231,7 @@ ERROR [duplicate-field-id] F-101: field id appears more than once in the export,
 ERROR [invalid-field-type] F-123: field type 'workflow' is not one of text, textarea, checkbox, date, integer, decimal, dropdown, multiselect, regexp, tagger, so the type checks were skipped
 ERROR [invalid-flag] F-124: active flag 'maybe' is not true, false, yes, no, 1, 0, active, or inactive, so the field was treated as active
 ERROR [fill-count-exceeds-total] F-134: tickets_with_value is 1200 but only 1000 tickets were sampled, so the counts cannot both be right
+WARNING [never-used] F-135: active field has no last used date
 WARNING [overlapping-options] F-102: option labels 'billing' and 'billing issue' overlap, one is the other with extra words, so agents cannot tell them apart
 ERROR [low-fill] F-104: field is filled on 1.2% of sampled tickets (12 of 1000), below the minimum of 5.0%
 WARNING [no-description] F-104: field has no description, so agents cannot tell what it is for
@@ -252,7 +256,7 @@ ERROR [duplicate-title] F-131: title 'Order-number' duplicates field F-101 once 
 ERROR [too-many-required] form:Billing form: form 'Billing form' carries 3 required-to-solve fields (F-102, F-132, F-133), more than the maximum of 2, so agents pick whatever is first in the list and data quality falls
 ERROR [too-many-required] form:Default ticket form: form 'Default ticket form' carries 3 required-to-solve fields (F-102, F-105, F-106), more than the maximum of 2, so agents pick whatever is first in the list and data quality falls
 
-Fields: 32, active: 31, inactive: 1, dropdowns: 11, text fields: 19, findings: 33, errors: 23, warnings: 10
+Fields: 33, active: 32, inactive: 1, dropdowns: 11, text fields: 20, findings: 34, errors: 23, warnings: 11
 Low fill: 5, no description: 3, duplicate options: 2, overlapping options: 1, duplicate titles: 2, no forms: 1, required not on form: 1, text category data: 1, forms over required limit: 2
 
 Per-field fill-rate table (lowest first):
@@ -270,6 +274,7 @@ F-119    Future field             text          10.0%    100   1000      1      
 F-123    Mystery field            workflow      10.0%    100   1000      1        0    10 MEDIUM
 F-124    Maybe active             text          10.0%    100   1000      1        0    10 MEDIUM
 F-125    Options on text          text          10.0%    100   1000      0        1     3 LOW
+F-135    Pickup reference         text          10.0%      1     10      0        1     3 LOW
 F-115    Agent region             dropdown      15.0%    150   1000      1        0    10 MEDIUM
 F-114    Product line             text          20.0%    200   1000      0        0     0 LOW
 F-133    Payment method           dropdown      25.0%    250   1000      0        0     0 LOW
@@ -291,14 +296,14 @@ F-130    Zero total               text            n/a      0      0      0      
 F-134    More filled than sampled text            n/a   1200   1000      1        0    10 MEDIUM
 
 Fill-rate summary:
-Average fill rate: 32.4%
+Average fill rate: 31.6%
 Lowest fill: F-116 (Empty dropdown) at 0.0%
 Most filled: F-109 (Internal notes) with 950 tickets carrying a value
 ```
 
-The sample has 34 rows; the malformed row 21 and the
-row with no title are skipped, so 32 fields are audited.
-The headline numbers are 33 findings, 23 errors and 10
+The sample has 35 rows; the malformed row 21 and the
+row with no title are skipped, so 33 fields are audited.
+The headline numbers are 34 findings, 23 errors and 11
 warnings, with 5 low-fill fields, 3 fields with no
 description, 2 duplicate option cases, 1 overlapping
 option pair, 2 duplicate titles, 1 field on no form, 1
@@ -382,7 +387,7 @@ With a higher minimum fill the low-fill errors grow:
 python3 zendesk_field_doctor.py examples/sample.csv --as-of 2026-12-04 --min-fill 10
 ```
 
-That run gives 35 findings, 25 errors, and 10 warnings,
+That run gives 36 findings, 25 errors, and 11 warnings,
 with 7 low-fill fields instead of 5: F-106 at 5.5 percent
 and F-127 at exactly 5.0 percent join the list, while the
 fields at exactly 10.0 percent still pass, because the
@@ -393,7 +398,7 @@ lower minimum the low-fill errors shrink:
 python3 zendesk_field_doctor.py examples/sample.csv --as-of 2026-12-04 --min-fill 1
 ```
 
-That run gives 29 findings, 19 errors, and 10 warnings,
+That run gives 30 findings, 19 errors, and 11 warnings,
 with only 1 low-fill field left (F-116 at 0.0 percent).
 With a higher required limit the over-required errors
 drop out:
@@ -402,7 +407,7 @@ drop out:
 python3 zendesk_field_doctor.py examples/sample.csv --as-of 2026-12-04 --max-required 3
 ```
 
-That run gives 31 findings, 21 errors, and 10 warnings,
+That run gives 32 findings, 21 errors, and 11 warnings,
 with 0 forms over the required limit, since both forms
 carry exactly 3 required-to-solve fields.
 
