@@ -832,6 +832,74 @@ class TestMain(unittest.TestCase):
                 self.assertIn("All fields clean.",
                               handle.read())
 
+    def test_dead_out_preserves_report_and_replaces_old_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "dead.txt")
+            sample = [os.path.join(self.examples, "sample.csv"),
+                      "--as-of", "2026-12-04", "--check"]
+            expected = self.run_main(sample)
+            result = self.run_main(sample + ["--dead-out", path])
+            self.assertEqual(result, expected)
+            self.assertEqual(result[0], 1)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(),
+                                 "F-104\nF-105\nF-111\n"
+                                 "F-112\nF-116\nF-128\n")
+
+            code, _text = self.run_main(
+                [os.path.join(self.examples, "clean.csv"),
+                 "--dead-out", path])
+            self.assertEqual(code, 0)
+            self.assertEqual(os.path.getsize(path), 0)
+
+    def test_dead_out_respects_min_fill_alongside_json_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "dead.txt")
+            report = os.path.join(directory, "report.json")
+            args = [os.path.join(self.examples, "sample.csv"),
+                    "--as-of", "2026-12-04", "--min-fill", "0",
+                    "--json"]
+            _, expected = self.run_main(args)
+            self.assertEqual(self.run_main(
+                args + ["--dead-out", path, "--out", report]), (0, ""))
+            with open(report, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), expected)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "F-104\nF-112\n")
+
+    def test_dead_ids_are_sorted_unique_and_omit_row_labels(self):
+        fields, findings = run_audit([
+            one_row(field_id="F-9", forms=""),
+            one_row(field_id="", forms=""),
+            one_row(field_id="F-2", tickets_with_value="0"),
+            one_row(field_id="F-9", tickets_with_value="0"),
+            one_row(field_id="F-1", active="false", forms=""),
+        ])
+        self.assertEqual(zfd.render_dead_ids(fields, findings),
+                         "F-2\nF-9\n")
+
+    def test_dead_ids_reject_a_multiline_field_id(self):
+        fields, findings = run_audit([
+            one_row(field_id="F-1\nF-2", forms="")])
+        with self.assertRaisesRegex(ValueError, "line break"):
+            zfd.render_dead_ids(fields, findings)
+
+    def test_dead_out_rejects_conflicting_or_unwritable_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "input.csv")
+            report = os.path.join(directory, "report.txt")
+            original = make_csv([one_row(forms="")])
+            with open(source, "w", encoding="utf-8") as handle:
+                handle.write(original)
+            for path in (source, report, directory):
+                with self.subTest(path=path):
+                    code, _text = self.run_main(
+                        [source, "--dead-out", path, "--out", report])
+                    self.assertEqual(code, 2)
+                    self.assertFalse(os.path.exists(report))
+            with open(source, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), original)
+
     def test_missing_file_exits_two(self):
         code, _text = self.run_main(["no-such-file.csv"])
         self.assertEqual(code, 2)

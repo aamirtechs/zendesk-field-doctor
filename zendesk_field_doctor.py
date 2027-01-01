@@ -80,6 +80,7 @@ Usage:
 import argparse
 import csv
 import json
+import os
 import sys
 from datetime import datetime, timezone
 
@@ -547,6 +548,7 @@ def _parse_reader(reader, source, as_of):
                                    total_sampled),
                 line=line_number))
         record = {"id": field_id,
+                  "source_id": cells[id_column],
                   "title": title,
                   "type": field_type,
                   "active": active,
@@ -961,6 +963,27 @@ def render_json(fields, findings, summary):
     return json.dumps(report, indent=2) + "\n"
 
 
+def render_dead_ids(fields, findings):
+    """Return the sorted, unique ids behind the cleanup findings."""
+    checks = ("low-fill", "no-forms", "required-not-on-form")
+    lines = {item.line for item in findings if item.check in checks}
+    # A missing id has a "row N" label in the report only.
+    ids = {field["source_id"] for field in fields
+           if field["line"] in lines and field["source_id"]}
+    if any(len(value.splitlines()) != 1 for value in ids):
+        raise ValueError("a field id contains a line break")
+    return "".join(value + "\n" for value in sorted(ids))
+
+
+def _same_file(first, second):
+    """Compare existing files and paths that have yet to be created."""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return (os.path.normcase(os.path.realpath(first))
+                == os.path.normcase(os.path.realpath(second)))
+
+
 def parse_as_of(text):
     """Parse an --as-of date into an aware datetime, or None."""
     if text is None:
@@ -1000,6 +1023,9 @@ def build_parser():
                         help="with --check, also exit 1 on warnings")
     parser.add_argument("--out", default=None,
                         help="write the report to a file")
+    parser.add_argument("--dead-out", metavar="FILE",
+                        help="write low-fill and no-form field ids "
+                        "to a file, one per line")
     return parser
 
 
@@ -1033,6 +1059,21 @@ def main(argv=None):
         report = render_json(fields, findings, summary)
     else:
         report = render_text(fields, findings, summary)
+    if args.dead_out is not None:
+        try:
+            paths = [] if args.csv_file == "-" else [args.csv_file]
+            if args.out is not None:
+                paths.append(args.out)
+            if any(_same_file(args.dead_out, path) for path in paths):
+                raise ValueError("--dead-out must differ from "
+                                 "the input and --out")
+            ids = render_dead_ids(fields, findings)
+            with open(args.dead_out, "w", encoding="utf-8") as handle:
+                handle.write(ids)
+        except (OSError, ValueError) as exc:
+            print("error: cannot write %s: %s" % (args.dead_out, exc),
+                  file=sys.stderr)
+            return 2
     if args.out is not None:
         try:
             with open(args.out, "w", encoding="utf-8") as handle:
