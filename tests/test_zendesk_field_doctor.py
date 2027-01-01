@@ -847,6 +847,50 @@ class TestMain(unittest.TestCase):
             "field": "F-116", "title": "Empty dropdown",
             "fill_rate": 0.0})
 
+    def test_type_filter_sample_counts(self):
+        for kind, fields, findings, errors, warnings in (
+                ("dropdown", 11, 10, 8, 2),
+                ("text", 19, 18, 10, 8)):
+            with self.subTest(kind=kind):
+                code, output = self.run_main(
+                    [os.path.join(self.examples, "sample.csv"),
+                     "--as-of", "2026-12-04", "--type", kind,
+                     "--json"])
+                self.assertEqual(code, 0)
+                report = json.loads(output)
+                self.assertEqual(report["fields"], fields)
+                self.assertEqual(len(report["findings"]), findings)
+                self.assertEqual(report["errors"], errors)
+                self.assertEqual(report["warnings"], warnings)
+                self.assertEqual(len(report["per_field"]), fields)
+                self.assertEqual({row["type"] for row in
+                                  report["per_field"]}, {kind})
+
+    def test_type_filter_isolates_checks_and_summary_on_stdin(self):
+        rows = [
+            one_row(field_type="dropdown", options="A;B", option_count="2",
+                    tickets_with_value="1000", required_to_solve="true"),
+            one_row(field_type=" TeXt ", required_to_solve="true"),
+            one_row(field_id="F-2", field_title="Other field",
+                    required_to_solve="true"),
+            one_row(field_id="F-3", field_title=""),
+            one_row(field_id="F-4", field_type=""),
+        ]
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO(make_csv(rows) + "malformed,row\n")
+        try:
+            code, output = self.run_main(
+                ["-", "--as-of", "2026-12-04", "--type", "text",
+                 "--json", "--check"])
+        finally:
+            sys.stdin = old_stdin
+        self.assertEqual(code, 0)
+        report = json.loads(output)
+        self.assertEqual(report["fields"], 2)
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["average_fill"], 50.0)
+        self.assertEqual(report["most_filled"]["tickets_with_value"], 500)
+
     def test_out_writes_file(self):
         with tempfile.TemporaryDirectory() as directory:
             out_path = os.path.join(directory, "report.txt")
