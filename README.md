@@ -210,7 +210,8 @@ errors, and warnings, with per-check counts, a per-field
 fill-rate table ranked lowest first (score 10 per error,
 3 per warning; HIGH 20+, MEDIUM 6+), and a fill-rate
 summary with the average fill rate, the lowest fill, and
-the most filled field.
+the most filled field. The `Fields:` line also names the
+active field with the lowest known fill rate, if any.
 
 ## Usage
 
@@ -256,7 +257,7 @@ ERROR [duplicate-title] F-131: title 'Order-number' duplicates field F-101 once 
 ERROR [too-many-required] form:Billing form: form 'Billing form' carries 3 required-to-solve fields (F-102, F-132, F-133), more than the maximum of 2, so agents pick whatever is first in the list and data quality falls
 ERROR [too-many-required] form:Default ticket form: form 'Default ticket form' carries 3 required-to-solve fields (F-102, F-105, F-106), more than the maximum of 2, so agents pick whatever is first in the list and data quality falls
 
-Fields: 33, active: 32, inactive: 1, dropdowns: 11, text fields: 20, findings: 34, errors: 23, warnings: 11
+Fields: 33, active: 32, inactive: 1, dropdowns: 11, text fields: 20, findings: 34, errors: 23, warnings: 11, lowest fill: F-116 (Empty dropdown) at 0.0%
 Low fill: 5, no description: 3, duplicate options: 2, overlapping options: 1, duplicate titles: 2, no forms: 1, required not on form: 1, text category data: 1, forms over required limit: 2
 
 Per-field fill-rate table (lowest first):
@@ -332,7 +333,7 @@ python3 zendesk_field_doctor.py examples/sample.csv --as-of 2026-12-04 --check
 On `examples/clean.csv`, four clean fields, it exits 0:
 
 ```
-Fields: 4, active: 4, inactive: 0, dropdowns: 2, text fields: 2, findings: 0, errors: 0, warnings: 0
+Fields: 4, active: 4, inactive: 0, dropdowns: 2, text fields: 2, findings: 0, errors: 0, warnings: 0, lowest fill: C-204 (Invoice number) at 30.0%
 Low fill: 0, no description: 0, duplicate options: 0, overlapping options: 0, duplicate titles: 0, no forms: 0, required not on form: 0, text category data: 0, forms over required limit: 0
 
 Per-field fill-rate table (lowest first):
@@ -366,7 +367,7 @@ WARNING [no-description] W-201: field has no description, so agents cannot tell 
 WARNING [overlapping-options] W-202: option labels 'billing' and 'billing issue' overlap, one is the other with extra words, so agents cannot tell them apart
 WARNING [unknown-fill-rate] W-203: fill rate cannot be computed because tickets_with_value or total_tickets_sampled is missing or zero
 
-Fields: 3, active: 3, inactive: 0, dropdowns: 1, text fields: 2, findings: 3, errors: 0, warnings: 3
+Fields: 3, active: 3, inactive: 0, dropdowns: 1, text fields: 2, findings: 3, errors: 0, warnings: 3, lowest fill: W-201 (No description field) at 50.0%
 Low fill: 0, no description: 1, duplicate options: 0, overlapping options: 1, duplicate titles: 0, no forms: 0, required not on form: 0, text category data: 0, forms over required limit: 0
 
 Per-field fill-rate table (lowest first):
@@ -505,7 +506,7 @@ report to a file.
 python3 -m unittest discover -s tests -v
 ```
 
-120 tests, all passing: timestamp, count, flag, option,
+123 tests, all passing: timestamp, count, flag, option,
 and title parsing, header aliases and BOM handling,
 duplicate field ids, malformed rows, empty titles,
 invalid and future timestamps, invalid counts, option
@@ -523,7 +524,7 @@ summary counts and the per-field fill-rate table
 including attribution by source line, text and JSON
 output, and `--check` and `--strict` exit codes, plus
 end-to-end runs of all three example files. The same
-120 tests pass under pytest.
+123 tests pass under pytest.
 
 ## License
 

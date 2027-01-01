@@ -896,11 +896,17 @@ def render_text(fields, findings, summary):
     """Render the text report."""
     lines = [str(item) for item in findings]
     lines.append("")
-    lines.append("Fields: %(fields)d, active: %(active)d, "
-                 "inactive: %(inactive)d, dropdowns: "
-                 "%(dropdowns)d, text fields: %(text_fields)d, "
-                 "findings: %(findings)d, errors: %(errors)d, "
-                 "warnings: %(warnings)d" % summary)
+    counts = ("Fields: %(fields)d, active: %(active)d, "
+              "inactive: %(inactive)d, dropdowns: "
+              "%(dropdowns)d, text fields: %(text_fields)d, "
+              "findings: %(findings)d, errors: %(errors)d, "
+              "warnings: %(warnings)d" % summary)
+    lowest = summary["lowest_fill"]
+    if lowest is not None:
+        lowest_text = ("%(field)s (%(title)s) at %(fill_rate).1f%%"
+                       % lowest)
+        counts += ", lowest fill: " + lowest_text
+    lines.append(counts)
     lines.append("Low fill: %(low_fill)d, no description: "
                  "%(no_description)d, duplicate options: "
                  "%(duplicate_options)d, overlapping options: "
@@ -939,10 +945,8 @@ def render_text(fields, findings, summary):
                      % summary["average_fill"])
     else:
         lines.append("Average fill rate: n/a")
-    lowest = summary["lowest_fill"]
     if lowest is not None:
-        lines.append("Lowest fill: %(field)s (%(title)s) at "
-                     "%(fill_rate).1f%%" % lowest)
+        lines.append("Lowest fill: " + lowest_text)
     most_filled = summary["most_filled"]
     if most_filled is not None:
         lines.append("Most filled: %(field)s (%(title)s) with "

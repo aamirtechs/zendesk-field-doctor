@@ -1063,10 +1063,16 @@ function summarize(fields, findings) {
 function renderText(findings, summary) {
   var lines = findings.map(findingStr);
   lines.push("");
-  lines.push("Fields: " + summary.fields + ", active: " + summary.active +
+  var counts = "Fields: " + summary.fields + ", active: " + summary.active +
     ", inactive: " + summary.inactive + ", dropdowns: " + summary.dropdowns +
     ", text fields: " + summary.text_fields + ", findings: " + summary.findings +
-    ", errors: " + summary.errors + ", warnings: " + summary.warnings);
+    ", errors: " + summary.errors + ", warnings: " + summary.warnings;
+  var lowest = summary.lowest_fill;
+  if (lowest !== null) {
+    var lowestText = lowest.field + " (" + lowest.title + ") at " + fmt1(lowest.fill_rate.v) + "%";
+    counts += ", lowest fill: " + lowestText;
+  }
+  lines.push(counts);
   lines.push("Low fill: " + summary.low_fill +
     ", no description: " + summary.no_description +
     ", duplicate options: " + summary.duplicate_options +
@@ -1104,9 +1110,8 @@ function renderText(findings, summary) {
   } else {
     lines.push("Average fill rate: n/a");
   }
-  if (summary.lowest_fill !== null) {
-    lines.push("Lowest fill: " + summary.lowest_fill.field + " (" +
-      summary.lowest_fill.title + ") at " + fmt1(summary.lowest_fill.fill_rate.v) + "%");
+  if (lowest !== null) {
+    lines.push("Lowest fill: " + lowestText);
   }
   if (summary.most_filled !== null) {
     lines.push("Most filled: " + summary.most_filled.field + " (" +

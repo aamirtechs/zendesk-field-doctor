@@ -753,6 +753,17 @@ class TestSummarize(unittest.TestCase):
 
 
 class TestRender(unittest.TestCase):
+    def test_counts_omit_lowest_fill_without_known_active_rate(self):
+        fields, findings = run_audit([
+            one_row(total_tickets_sampled=""),
+            one_row(field_id="F-2", field_title="Inactive",
+                    active="false", tickets_with_value="0"),
+        ])
+        summary = zfd.summarize(fields, findings, AS_OF)
+        text = zfd.render_text(fields, findings, summary)
+        self.assertIn("Fields: 2", text)
+        self.assertNotIn("lowest fill:", text.lower())
+
     def test_text_clean_message(self):
         fields, findings = run_audit([one_row()])
         summary = zfd.summarize(fields, findings, AS_OF)
@@ -788,6 +799,18 @@ class TestMain(unittest.TestCase):
             sys.stdout = old_stdout
         return code, output.getvalue()
 
+    def test_sample_counts_show_lowest_fill(self):
+        code, text = self.run_main(
+            [os.path.join(self.examples, "sample.csv"),
+             "--as-of", "2026-12-04"])
+        self.assertEqual(code, 0)
+        counts = next(line for line in text.splitlines()
+                      if line.startswith("Fields: "))
+        self.assertIn(", lowest fill: F-116 (Empty dropdown) at 0.0%",
+                      counts)
+        self.assertIn("Lowest fill: F-116 (Empty dropdown) at 0.0%",
+                      text.splitlines())
+
     def test_sample_check_exits_one(self):
         code, _text = self.run_main(
             [os.path.join(self.examples, "sample.csv"),
@@ -820,6 +843,9 @@ class TestMain(unittest.TestCase):
         self.assertEqual(report["fields"], 33)
         self.assertEqual(len(report["findings"]), 34)
         self.assertEqual(report["errors"], 23)
+        self.assertEqual(report["lowest_fill"], {
+            "field": "F-116", "title": "Empty dropdown",
+            "fill_rate": 0.0})
 
     def test_out_writes_file(self):
         with tempfile.TemporaryDirectory() as directory:
