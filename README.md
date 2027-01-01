@@ -433,6 +433,22 @@ report to a file.
 | `--check` | Exit 1 if any error is found |
 | `--strict` | With --check, also exit 1 on warnings |
 | `--out` | Write the report to a file |
+| `--dead-out FILE` | Write low-fill and no-form field ids to a separate file |
+
+To make a cleanup list alongside the usual report, run
+
+```bash
+python3 zendesk_field_doctor.py examples/sample.csv --as-of 2026-12-04 --dead-out dead.txt
+```
+
+The sample writes F-104, F-105, F-111, F-112, F-116 and
+F-128 to `dead.txt`, one id per line in sorted order.
+Each id appears once, even if the field is both below
+`--min-fill` and on no form. Required fields on no form
+are included. Form-level findings and rows without ids
+are skipped. The list replaces any previous contents,
+so a clean audit leaves the file empty. Use a different
+path from the input CSV and the `--out` report.
 
 ## Edge cases
 
@@ -505,7 +521,7 @@ report to a file.
 python3 -m unittest discover -s tests -v
 ```
 
-120 tests, all passing: timestamp, count, flag, option,
+The tests cover timestamp, count, flag, option,
 and title parsing, header aliases and BOM handling,
 duplicate field ids, malformed rows, empty titles,
 invalid and future timestamps, invalid counts, option
@@ -521,9 +537,9 @@ value boundaries, too-many-required forms including the
 exact limit and per-form counting, inactive exemptions,
 summary counts and the per-field fill-rate table
 including attribution by source line, text and JSON
-output, and `--check` and `--strict` exit codes, plus
-end-to-end runs of all three example files. The same
-120 tests pass under pytest.
+output, the `--dead-out` list, and `--check` and
+`--strict` exit codes, plus end-to-end runs of all three
+example files. The same tests can run under pytest.
 
 ## License
 
