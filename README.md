@@ -412,6 +412,19 @@ That run gives 32 findings, 21 errors, and 11 warnings,
 with 0 forms over the required limit, since both forms
 carry exactly 3 required-to-solve fields.
 
+To audit only dropdown fields, run:
+
+```bash
+python3 zendesk_field_doctor.py examples/sample.csv --as-of 2026-12-04 --type dropdown
+```
+
+The filter applies to both text and JSON reports. Only the
+selected type contributes to findings, fill-rate statistics,
+duplicate title checks, and required-field counts per form.
+Malformed rows and rows without a title or type are omitted
+when the filter is active. Without `--type`, all rows are
+audited as usual.
+
 You can also pipe a CSV in on stdin instead of passing
 a file:
 
@@ -430,6 +443,7 @@ report to a file.
 | `--min-fill` | A field filled on less than this percent of sampled tickets is low fill (default: 5) |
 | `--max-required` | A form with more required-to-solve fields than this is over the limit (default: 2) |
 | `--as-of` | Date to compare last used dates against, for example 2026-12-04 (default: now) |
+| `--type` | Audit only fields of one type (e.g. `dropdown` or `text`); see `--help` for all types |
 | `--json` | Emit JSON instead of text |
 | `--check` | Exit 1 if any error is found |
 | `--strict` | With --check, also exit 1 on warnings |

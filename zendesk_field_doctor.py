@@ -331,7 +331,7 @@ def parse_csv_text(text, as_of):
     return _parse_reader(reader, "<text>", as_of)
 
 
-def parse_csv(path, as_of):
+def parse_csv(path, as_of, *, field_type_filter=None):
     """Parse a Zendesk ticket fields CSV export.
 
     Returns (fields, findings). Each field is a dict with
@@ -341,21 +341,24 @@ def parse_csv(path, as_of):
     sample values. Rows with the wrong number of fields,
     or with no title, are reported and skipped, never a
     crash. A UTF-8 BOM header is handled. Extra columns
-    are ignored. The path "-" reads from stdin.
+    are ignored. The path "-" reads from stdin. With a field
+    type filter, only matching rows with a title are audited.
     """
     if path == "-":
         reader = csv.reader(sys.stdin)
-        return _parse_reader(reader, "stdin", as_of)
+        return _parse_reader(reader, "stdin", as_of,
+                             field_type_filter=field_type_filter)
     try:
         handle = open(path, newline="", encoding="utf-8-sig")
     except OSError as exc:
         raise ValueError("cannot read %s: %s" % (path, exc))
     with handle:
         reader = csv.reader(handle)
-        return _parse_reader(reader, path, as_of)
+        return _parse_reader(reader, path, as_of,
+                             field_type_filter=field_type_filter)
 
 
-def _parse_reader(reader, source, as_of):
+def _parse_reader(reader, source, as_of, *, field_type_filter=None):
     """Parse rows from a csv reader into fields and findings."""
     findings = []
     fields = []
@@ -416,6 +419,8 @@ def _parse_reader(reader, source, as_of):
         if not row or all(not cell.strip() for cell in row):
             continue
         if len(row) != len(header):
+            if field_type_filter is not None:
+                continue
             findings.append(Finding(
                 "row %d" % line_number, "malformed-row", "error",
                 "row has %d fields but the header has %d, "
@@ -425,6 +430,11 @@ def _parse_reader(reader, source, as_of):
         cells = dict(zip(header, (cell.strip() for cell in row)))
         field_id = cells[id_column] or "row %d" % line_number
         title = cells[title_column] if title_column else ""
+        field_type = (cells[type_column].lower()
+                      if type_column else "")
+        if field_type_filter is not None and (
+                not title or field_type != field_type_filter):
+            continue
         if not title:
             findings.append(Finding(
                 field_id, "empty-title", "error",
@@ -439,8 +449,6 @@ def _parse_reader(reader, source, as_of):
                 line=line_number))
         elif cells[id_column]:
             seen_ids.add(cells[id_column])
-        field_type = (cells[type_column].lower()
-                      if type_column else "")
         if field_type not in FIELD_TYPES:
             findings.append(Finding(
                 field_id, "invalid-field-type", "error",
@@ -995,7 +1003,10 @@ def build_parser():
     parser.add_argument("--as-of", default=None,
                         help="date to compare last used dates "
                         "against, for example 2026-12-04 "
-                        "(default: now)")
+                         "(default: now)")
+    parser.add_argument("--type", dest="field_type", type=str.lower,
+                        choices=FIELD_TYPES,
+                        help="audit only fields of this type")
     parser.add_argument("--json", action="store_true",
                         help="emit JSON instead of text")
     parser.add_argument("--check", action="store_true",
@@ -1024,7 +1035,8 @@ def main(argv=None):
               % args.as_of, file=sys.stderr)
         return 2
     try:
-        fields, findings = parse_csv(args.csv_file, as_of)
+        fields, findings = parse_csv(args.csv_file, as_of,
+                                     field_type_filter=args.field_type)
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
